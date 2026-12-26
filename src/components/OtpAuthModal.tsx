@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   KeyRound,
   Lock,
@@ -10,12 +11,13 @@ import {
   UserCog,
   XCircle,
 } from 'lucide-react';
-import { AuthSession, PharmacyStore, PlanTier, StoreType } from '../types';
-import { SUPER_ADMIN_DEMO_CONTACT, SUPER_ADMIN_DEMO_PHONE } from '../data/seedData';
+import { AdminAccount, AuthSession, PharmacyStore, PlanTier, StoreType } from '../types';
+import { normalizeEmail, normalizePhone10 } from '../config';
 import { createPharmacistAvatar } from '../utils/medicineVisuals';
 
 interface OtpAuthModalProps {
   stores: PharmacyStore[];
+  admins: AdminAccount[];
   initialTab?: 'owner' | 'register' | 'superadmin';
   onClose: () => void;
   onAuthenticated: (session: AuthSession) => void;
@@ -24,16 +26,15 @@ interface OtpAuthModalProps {
 
 export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
   stores,
+  admins,
   initialTab = 'owner',
   onClose,
   onAuthenticated,
   onRegisterStore,
 }) => {
   const [tab, setTab] = useState<'owner' | 'register' | 'superadmin'>(initialTab);
-  const [channel, setChannel] = useState<'mobile' | 'email'>('email');
-  const [contact, setContact] = useState(
-    initialTab === 'superadmin' ? SUPER_ADMIN_DEMO_CONTACT : stores[0]?.ownerEmail || ''
-  );
+  const [channel, setChannel] = useState<'mobile' | 'email'>('mobile');
+  const [contact, setContact] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [generatedOtp, setGeneratedOtp] = useState('');
   const [enteredOtp, setEnteredOtp] = useState('');
@@ -68,20 +69,104 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
     setEnteredOtp('');
     setGeneratedOtp('');
     setError(null);
-    if (next === 'superadmin') {
-      setContact(channel === 'email' ? SUPER_ADMIN_DEMO_CONTACT : SUPER_ADMIN_DEMO_PHONE);
-    } else if (next === 'owner') {
-      setContact(channel === 'email' ? stores[0]?.ownerEmail || '' : stores[0]?.ownerPhone || '');
+    setContact('');
+  };
+
+  // Strict 1-to-1 lookup helpers (NO fallback to stores[0] EVER!)
+  const findAuthorizedAdmin = (raw: string, ch: 'mobile' | 'email'): AdminAccount | undefined => {
+    if (ch === 'email') {
+      const e = normalizeEmail(raw);
+      return admins.find((a) => normalizeEmail(a.email) === e);
     }
+    const p = normalizePhone10(raw);
+    if (p.length !== 10) return undefined;
+    return admins.find((a) => normalizePhone10(a.phone) === p);
+  };
+
+  const findStoreByContact = (raw: string, ch: 'mobile' | 'email'): PharmacyStore | undefined => {
+    if (ch === 'email') {
+      const e = normalizeEmail(raw);
+      return stores.find((s) => normalizeEmail(s.ownerEmail) === e);
+    }
+    const p = normalizePhone10(raw);
+    if (p.length !== 10) return undefined;
+    return stores.find((s) => normalizePhone10(s.ownerPhone) === p);
   };
 
   const sendOtp = () => {
     setError(null);
-    const val = (tab === 'register' ? (channel === 'email' ? reg.email : reg.phone) : contact).trim();
-    if (!val || val.length < 5) {
-      setError(`Please enter a valid ${channel === 'email' ? 'email address' : '10-digit mobile number'}.`);
-      return;
+
+    if (tab === 'superadmin') {
+      if (channel === 'email' && !contact.includes('@')) {
+        setError('Please enter a valid authorized admin email address.');
+        return;
+      }
+      if (channel === 'mobile' && normalizePhone10(contact).length !== 10) {
+        setError('Please enter a valid 10-digit authorized admin mobile number.');
+        return;
+      }
+      const matchedAdmin = findAuthorizedAdmin(contact, channel);
+      if (!matchedAdmin) {
+        setError(
+          'Access Denied: This email/mobile number is NOT authorized for Super Admin. Only the Platform Owner or an approved co-admin can sign in here.'
+        );
+        return;
+      }
     }
+
+    if (tab === 'owner') {
+      if (channel === 'email' && !contact.includes('@')) {
+        setError('Please enter your registered store email address.');
+        return;
+      }
+      if (channel === 'mobile' && normalizePhone10(contact).length !== 10) {
+        setError('Please enter your registered 10-digit mobile number.');
+        return;
+      }
+      const matchedStore = findStoreByContact(contact, channel);
+      if (!matchedStore) {
+        setError(
+          `No medical store is registered with this ${
+            channel === 'email' ? 'email address' : 'mobile number'
+          }. Each mobile number maps strictly to its own store — please use the "Register Store" tab to create a new store account.`
+        );
+        return;
+      }
+    }
+
+    if (tab === 'register') {
+      const cleanEmail = normalizeEmail(reg.email);
+      const cleanPhone = normalizePhone10(reg.phone);
+      if (!reg.storeName.trim() || !reg.form20Number.trim()) {
+        setError('Please enter Store Name and Form 20 Licence Number.');
+        return;
+      }
+      if (channel === 'mobile' && cleanPhone.length !== 10) {
+        setError('Please enter a valid 10-digit Owner Mobile Number for OTP.');
+        return;
+      }
+      if (channel === 'email' && (!cleanEmail || !cleanEmail.includes('@'))) {
+        setError('Please enter a valid Owner Email Address for OTP.');
+        return;
+      }
+
+      // STRICT UNIQUENESS: one mobile number / email = ONE store ONLY!
+      const emailTaken = cleanEmail && stores.some((s) => normalizeEmail(s.ownerEmail) === cleanEmail);
+      const phoneTaken = cleanPhone.length === 10 && stores.some((s) => normalizePhone10(s.ownerPhone) === cleanPhone);
+      if (phoneTaken) {
+        setError(
+          `Mobile number ${cleanPhone} is ALREADY registered to another medical store. Each store must have its own unique mobile number. Please sign in under "Store Owner".`
+        );
+        return;
+      }
+      if (emailTaken) {
+        setError(
+          `Email ${cleanEmail} is ALREADY registered to another medical store. Please use a unique email address or sign in under "Store Owner".`
+        );
+        return;
+      }
+    }
+
     const code = String(Math.floor(100000 + Math.random() * 900000));
     setGeneratedOtp(code);
     setOtpSent(true);
@@ -93,35 +178,36 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
     e.preventDefault();
     setError(null);
     if (enteredOtp.trim() !== generatedOtp) {
-      setError('Invalid 6-digit OTP. Please enter the exact OTP shown above.');
+      setError('Invalid 6-digit OTP. Please enter the exact OTP sent above.');
       return;
     }
 
     const now = new Date().toISOString();
 
     if (tab === 'superadmin') {
+      const admin = findAuthorizedAdmin(contact, channel);
+      if (!admin) {
+        setError('Access Denied: Unauthorized Super Admin contact.');
+        return;
+      }
       onAuthenticated({
         role: 'superadmin',
-        contact: contact.trim(),
-        name: 'PharmaSetu Super Admin',
+        contact: channel === 'email' ? normalizeEmail(admin.email) : normalizePhone10(admin.phone),
+        name: admin.name,
         verifiedAt: now,
       });
       return;
     }
 
     if (tab === 'owner') {
-      const normalized = contact.trim().toLowerCase();
-      const digits = contact.replace(/\D/g, '').slice(-10);
-      const found =
-        stores.find(
-          (s) =>
-            s.ownerEmail.toLowerCase() === normalized ||
-            (digits.length === 10 && s.ownerPhone.replace(/\D/g, '').endsWith(digits))
-        ) || stores[0];
-
+      const found = findStoreByContact(contact, channel);
+      if (!found) {
+        setError('Store not found for this contact. No fallback store is allowed.');
+        return;
+      }
       onAuthenticated({
         role: 'owner',
-        contact: contact.trim(),
+        contact: channel === 'email' ? normalizeEmail(found.ownerEmail) : normalizePhone10(found.ownerPhone),
         name: found.licenceHolderName,
         storeId: found.id,
         verifiedAt: now,
@@ -129,11 +215,19 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
       return;
     }
 
-    // Register New Store flow (OTP verified!)
-    if (!reg.storeName.trim() || !reg.form20Number.trim()) {
-      setError('Store Name and Form 20 Licence Number are required.');
+    // Register New Store (100% fresh empty inventory & unique credentials!)
+    const cleanPhone = normalizePhone10(reg.phone) || `90${String(Date.now()).slice(-8)}`;
+    const cleanEmail = normalizeEmail(reg.email) || `store-${cleanPhone}@pharmasetu.local`;
+
+    if (stores.some((s) => normalizePhone10(s.ownerPhone) === cleanPhone)) {
+      setError('This mobile number is already linked to another store.');
       return;
     }
+    if (stores.some((s) => normalizeEmail(s.ownerEmail) === cleanEmail)) {
+      setError('This email address is already linked to another store.');
+      return;
+    }
+
     const slugBase = reg.storeName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -152,8 +246,8 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
       planTier: reg.storeType === 'hospital' ? 'hospital_pro' : reg.planTier,
       updateMode: 'self',
       accountStatus: 'pending',
-      ownerEmail: reg.email.trim() || `${slug}@pharmasetu.in`,
-      ownerPhone: reg.phone.replace(/\D/g, '').slice(-10) || '9876500099',
+      ownerEmail: cleanEmail,
+      ownerPhone: cleanPhone,
       licenceHolderName: reg.licenceHolderName.trim() || 'Proprietor',
       form20Number: reg.form20Number.trim(),
       form21Number: reg.form21Number.trim() || 'Not Applicable',
@@ -163,8 +257,8 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
       district: reg.district.trim() || 'Uttar Pradesh',
       state: 'Uttar Pradesh',
       pinCode: '272207',
-      phone: reg.phone.trim() || '+91 98765 00099',
-      whatsapp: (reg.phone || '919876500099').replace(/\D/g, ''),
+      phone: `+91 ${cleanPhone}`,
+      whatsapp: `91${cleanPhone}`,
       openingHours: '8:00 AM – 10:00 PM',
       mapLink: `https://maps.google.com/?q=${encodeURIComponent(reg.district + ' UP')}`,
       logoDataUrl: null,
@@ -182,13 +276,13 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
         consentVerified: true,
         consentDate: now.slice(0, 10),
       },
-      medicines: [],
+      medicines: [], // Always 100% fresh & empty for newly registered stores!
       updateLogs: [
         {
           id: `log-${Date.now()}`,
           timestamp: now,
           source: 'auth',
-          updatedBy: reg.licenceHolderName.trim() || 'New Store Owner',
+          updatedBy: reg.licenceHolderName.trim() || 'Store Owner',
           note: 'OTP-verified registration submitted. Awaiting Super-Admin approval.',
         },
       ],
@@ -196,7 +290,7 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
 
     onRegisterStore(newStore, {
       role: 'owner',
-      contact: channel === 'email' ? newStore.ownerEmail : newStore.ownerPhone,
+      contact: channel === 'email' ? cleanEmail : cleanPhone,
       name: newStore.licenceHolderName,
       storeId: newStore.id,
       verifiedAt: now,
@@ -211,11 +305,11 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
               <Lock className="h-3 w-3" />
-              Secure OTP Authentication
+              Strict 1-Number-1-Store OTP Security
             </div>
             <h2 className="mt-2 text-xl font-extrabold">PharmaSetu Access Portal</h2>
             <p className="text-xs text-teal-100">
-              Privacy-first Email or Mobile OTP verification — zero password leakage.
+              Every mobile number / email opens strictly its own isolated store. Super Admin is restricted to approved admins only.
             </p>
           </div>
           <button
@@ -257,26 +351,9 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                setChannel('email');
-                setOtpSent(false);
-                if (tab === 'superadmin') setContact(SUPER_ADMIN_DEMO_CONTACT);
-                else if (tab === 'owner') setContact(stores[0]?.ownerEmail || '');
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold ${
-                channel === 'email'
-                  ? 'border-teal-600 bg-teal-50 text-teal-800'
-                  : 'border-slate-200 bg-white text-slate-600'
-              }`}
-            >
-              <Mail className="h-3.5 w-3.5" /> Email OTP
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setChannel('mobile');
                 setOtpSent(false);
-                if (tab === 'superadmin') setContact(SUPER_ADMIN_DEMO_PHONE);
-                else if (tab === 'owner') setContact(stores[0]?.ownerPhone || '');
+                setError(null);
               }}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold ${
                 channel === 'mobile'
@@ -286,20 +363,53 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
             >
               <Smartphone className="h-3.5 w-3.5" /> Mobile SMS OTP
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChannel('email');
+                setOtpSent(false);
+                setError(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                channel === 'email'
+                  ? 'border-teal-600 bg-teal-50 text-teal-800'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" /> Email OTP
+            </button>
           </div>
 
           <form onSubmit={verifyOtp} className="space-y-4">
             {tab !== 'register' ? (
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  {channel === 'email' ? 'Registered Email Address' : 'Registered Mobile Number'}
+                  {tab === 'superadmin'
+                    ? channel === 'email'
+                      ? 'Authorized Super Admin Email'
+                      : 'Authorized Super Admin Mobile'
+                    : channel === 'email'
+                    ? 'Your Registered Store Email'
+                    : 'Your Registered 10-Digit Mobile Number'}
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={contact}
-                    onChange={(e) => setContact(e.target.value)}
-                    placeholder={channel === 'email' ? 'owner@store.in' : '9876543210'}
+                    onChange={(e) => {
+                      setContact(e.target.value);
+                      setOtpSent(false);
+                      setError(null);
+                    }}
+                    placeholder={
+                      tab === 'superadmin'
+                        ? channel === 'email'
+                          ? 'admin@pharmasetu.in'
+                          : '9876500001'
+                        : channel === 'email'
+                        ? 'your.store@email.com'
+                        : '10-digit registered mobile'
+                    }
                     className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
                   />
                   <button
@@ -311,21 +421,35 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
                     {otpSent ? (timer > 0 ? `Resend (${timer}s)` : 'Resend OTP') : 'Send OTP'}
                   </button>
                 </div>
+
+                {tab === 'superadmin' && (
+                  <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      Restricted area: Only whitelisted admin contacts ({admins.length}) can sign in. Demo default: <span className="font-mono font-bold">9876500001</span> / <span className="font-mono font-bold">admin@pharmasetu.in</span>
+                    </span>
+                  </div>
+                )}
+
                 {tab === 'owner' && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-slate-500">
-                    <span>Demo owners:</span>
-                    {stores.slice(0, 3).map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() =>
-                          setContact(channel === 'email' ? s.ownerEmail : s.ownerPhone)
-                        }
-                        className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-teal-800 hover:bg-teal-50"
-                      >
-                        {s.storeName.split(' ')[0]} ({s.planTier})
-                      </button>
-                    ))}
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    <span>Try example store logins:</span>
+                    {stores
+                      .filter((s) => s.id.startsWith('store-'))
+                      .slice(0, 3)
+                      .map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setContact(channel === 'email' ? s.ownerEmail : s.ownerPhone);
+                            setError(null);
+                          }}
+                          className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-teal-800 hover:bg-teal-50"
+                        >
+                          {s.storeName.split(' ')[0]} ({channel === 'email' ? s.ownerEmail : s.ownerPhone})
+                        </button>
+                      ))}
                   </div>
                 )}
               </div>
@@ -385,15 +509,23 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
                     className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
                   />
                   <input
-                    placeholder="Owner Email (for OTP)"
-                    value={reg.email}
-                    onChange={(e) => setReg({ ...reg, email: e.target.value })}
+                    placeholder="Unique Owner Mobile (10 digits) *"
+                    value={reg.phone}
+                    onChange={(e) => {
+                      setReg({ ...reg, phone: e.target.value });
+                      setOtpSent(false);
+                      setError(null);
+                    }}
                     className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                   />
                   <input
-                    placeholder="Owner Mobile (for OTP)"
-                    value={reg.phone}
-                    onChange={(e) => setReg({ ...reg, phone: e.target.value })}
+                    placeholder="Unique Owner Email *"
+                    value={reg.email}
+                    onChange={(e) => {
+                      setReg({ ...reg, email: e.target.value });
+                      setOtpSent(false);
+                      setError(null);
+                    }}
                     className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                   />
                 </div>
@@ -403,9 +535,9 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
                     onChange={(e) => setReg({ ...reg, planTier: e.target.value as PlanTier })}
                     className="rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-bold text-teal-900"
                   >
-                    <option value="basic">Basic Plan (Name-Only List)</option>
-                    <option value="pro">Pro Visual (Photos + Brand Vault + Lens)</option>
-                    <option value="hospital_pro">Hospital Pro (PTR/PTC + Visual)</option>
+                    <option value="basic">Basic Plan (₹1,999 — Name-Only List)</option>
+                    <option value="pro">Pro Visual (₹3,999 — Photos + Brand Vault + Lens)</option>
+                    <option value="hospital_pro">Hospital Pro (₹5,999 — PTR/PTC + Visual)</option>
                   </select>
                   <button
                     type="button"
@@ -425,9 +557,9 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
                   <div className="flex items-start gap-2 text-xs text-emerald-900">
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                     <div>
-                      <div className="font-bold">OTP Sent (Demo Sandbox Mode)</div>
+                      <div className="font-bold">OTP Verified Channel Ready (Sandbox Mode)</div>
                       <div>
-                        Before connecting live SMS/Email API (MSG91 / Resend), use this test OTP:{' '}
+                        Test OTP code:{' '}
                         <span className="rounded bg-white px-2 py-0.5 font-mono text-sm font-extrabold tracking-widest text-teal-900 ring-1 ring-emerald-300">
                           {generatedOtp}
                         </span>
@@ -460,8 +592,9 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
             )}
 
             {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
-                {error}
+              <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
               </div>
             )}
 
@@ -471,10 +604,10 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
               className="w-full rounded-xl bg-teal-700 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {tab === 'register'
-                ? 'Verify OTP & Register Store →'
+                ? 'Verify OTP & Register Fresh Store →'
                 : tab === 'superadmin'
                 ? 'Verify OTP & Open Super Admin →'
-                : 'Verify OTP & Open Owner Dashboard →'}
+                : 'Verify OTP & Open My Store →'}
             </button>
           </form>
         </div>

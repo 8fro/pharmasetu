@@ -99,10 +99,20 @@ export interface PlatformAuditLog {
   target?: string;
 }
 
+export interface AdminAccount {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: 'owner_admin' | 'co_admin';
+  addedAt: string;
+}
+
 export interface PlatformState {
   brandName: string;
   storageLimitMB: number; // Expandable platform storage quota shown in Super Admin
   storesCapacity: number; // 100 initial capacity (expandable)
+  admins: AdminAccount[]; // STRICT whitelist: only these contacts can log into Super Admin
   stores: PharmacyStore[];
   auditLogs: PlatformAuditLog[];
 }

@@ -12,6 +12,7 @@ import {
   UserCog,
 } from 'lucide-react';
 import {
+  AdminAccount,
   AppRoute,
   AuthSession,
   Language,
@@ -38,7 +39,13 @@ function loadPlatform(): PlatformState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const p = JSON.parse(raw) as PlatformState;
-      if (p?.stores?.length) return p;
+      if (p?.stores?.length) {
+        // Safely migrate older saved localStorage states that did not yet have the admins whitelist
+        if (!Array.isArray(p.admins) || p.admins.length === 0) {
+          p.admins = INITIAL_PLATFORM_STATE.admins;
+        }
+        return p;
+      }
     }
   } catch {
     // ignore
@@ -259,14 +266,44 @@ export function App() {
   };
 
   const handleRegisterStore = (store: PharmacyStore, newSession: AuthSession) => {
-    setPlatform((prev) => ({
-      ...prev,
-      stores: [store, ...prev.stores],
-      auditLogs: [addAudit('OTP Registration', 'New store registered (Pending Approval)', store.storeName), ...prev.auditLogs],
-    }));
+    setPlatform((prev) => {
+      const next: PlatformState = {
+        ...prev,
+        stores: [store, ...prev.stores],
+        auditLogs: [
+          addAudit('OTP Registration', 'New store registered (Pending Approval)', store.storeName),
+          ...prev.auditLogs,
+        ],
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore quota error
+      }
+      return next;
+    });
     setSession(newSession);
     setAuthModal(null);
     navigate({ page: 'dashboard' });
+  };
+
+  const handleAddAdmin = (admin: AdminAccount) => {
+    setPlatform((prev) => ({
+      ...prev,
+      admins: [...prev.admins, admin],
+      auditLogs: [addAudit('Primary Admin', 'Authorized new co-admin', `${admin.name} (${admin.phone})`), ...prev.auditLogs],
+    }));
+  };
+
+  const handleRemoveAdmin = (adminId: string) => {
+    setPlatform((prev) => {
+      const target = prev.admins.find((a) => a.id === adminId);
+      return {
+        ...prev,
+        admins: prev.admins.filter((a) => a.id !== adminId || a.role === 'owner_admin'),
+        auditLogs: [addAudit('Primary Admin', 'Revoked co-admin access', target?.name), ...prev.auditLogs],
+      };
+    });
   };
 
   const handleAuthenticated = (s: AuthSession) => {
@@ -488,6 +525,8 @@ export function App() {
                 navigate({ page: 'dashboard' });
               }}
               onExpandCapacity={expandCapacity}
+              onAddAdmin={handleAddAdmin}
+              onRemoveAdmin={handleRemoveAdmin}
             />
           ) : (
             <div className="mx-auto max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
@@ -537,6 +576,7 @@ export function App() {
       {authModal && (
         <OtpAuthModal
           stores={platform.stores}
+          admins={platform.admins}
           initialTab={authModal}
           onClose={() => setAuthModal(null)}
           onAuthenticated={handleAuthenticated}

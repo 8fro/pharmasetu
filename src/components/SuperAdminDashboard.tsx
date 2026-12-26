@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Database,
   ExternalLink,
@@ -10,9 +11,11 @@ import {
   Store,
   Trash2,
   UserCog,
+  UserPlus,
 } from 'lucide-react';
-import { PharmacyStore, PlanTier, PlatformState, StoreStatus, UpdateMode } from '../types';
+import { AdminAccount, PharmacyStore, PlanTier, PlatformState, StoreStatus, UpdateMode } from '../types';
 import { formatDateShort } from '../data/translations';
+import { normalizeEmail, normalizePhone10 } from '../config';
 
 interface SuperAdminDashboardProps {
   platform: PlatformState;
@@ -21,6 +24,8 @@ interface SuperAdminDashboardProps {
   onManageStore: (storeId: string) => void;
   onOpenStore: (slug: string) => void;
   onExpandCapacity: (addStores: number, addStorageMB: number) => void;
+  onAddAdmin: (admin: AdminAccount) => void;
+  onRemoveAdmin: (adminId: string) => void;
 }
 
 export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
@@ -30,10 +35,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   onManageStore,
   onOpenStore,
   onExpandCapacity,
+  onAddAdmin,
+  onRemoveAdmin,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | StoreStatus>('all');
   const [planFilter, setPlanFilter] = useState<'all' | PlanTier>('all');
+  const [newAdmin, setNewAdmin] = useState({ name: '', email: '', phone: '' });
+  const [adminErr, setAdminErr] = useState<string | null>(null);
 
   const estBytes = useMemo(() => {
     try {
@@ -88,6 +97,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             <HardDrive className="h-4 w-4" />
             Expand Capacity (+100 Stores / +500 MB)
           </button>
+        </div>
+      </div>
+
+      {/* Local vs Cloud Sync Notice */}
+      <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-xs leading-relaxed text-amber-950">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div>
+          <strong>Hosting Architecture Note:</strong> GitHub Pages serves the website code globally, while demo registrations are stored inside <strong>this browser only (localStorage)</strong>. If a customer registers on their phone, you will see them here automatically once a central cloud database (<strong>Supabase / Postgres</strong>) is connected.
         </div>
       </div>
 
@@ -310,6 +327,105 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Authorized Super Admins Manager */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+              <ShieldCheck className="h-5 w-5 text-teal-700" />
+              Authorized Super Admin Accounts ({platform.admins.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              ONLY the phone numbers and email addresses listed here can log into the Super Admin Console.
+            </p>
+          </div>
+        </div>
+
+        <div className="mb-4 grid gap-2.5 sm:grid-cols-2">
+          {platform.admins.map((a) => (
+            <div
+              key={a.id}
+              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs"
+            >
+              <div>
+                <div className="font-bold text-slate-900">
+                  {a.name}{' '}
+                  <span className="ml-1 rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                    {a.role === 'owner_admin' ? 'Primary Owner' : 'Co-Admin'}
+                  </span>
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                  {a.phone} • {a.email}
+                </div>
+              </div>
+              {a.role !== 'owner_admin' && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveAdmin(a.id)}
+                  className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                  title="Revoke admin access"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setAdminErr(null);
+            const cleanPhone = normalizePhone10(newAdmin.phone);
+            const cleanEmail = normalizeEmail(newAdmin.email);
+            if (!newAdmin.name.trim() || cleanPhone.length !== 10 || !cleanEmail.includes('@')) {
+              setAdminErr('Enter Name, valid 10-digit Phone, and valid Email.');
+              return;
+            }
+            if (platform.admins.some((a) => normalizePhone10(a.phone) === cleanPhone || normalizeEmail(a.email) === cleanEmail)) {
+              setAdminErr('This phone or email is already an authorized admin.');
+              return;
+            }
+            onAddAdmin({
+              id: `admin-${Date.now()}`,
+              name: newAdmin.name.trim(),
+              email: cleanEmail,
+              phone: cleanPhone,
+              role: 'co_admin',
+              addedAt: new Date().toISOString(),
+            });
+            setNewAdmin({ name: '', email: '', phone: '' });
+          }}
+          className="grid gap-2 sm:grid-cols-4"
+        >
+          <input
+            placeholder="Co-Admin Name"
+            value={newAdmin.name}
+            onChange={(e) => setNewAdmin({ ...newAdmin, name: e.target.value })}
+            className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+          />
+          <input
+            placeholder="10-Digit Mobile"
+            value={newAdmin.phone}
+            onChange={(e) => setNewAdmin({ ...newAdmin, phone: e.target.value })}
+            className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
+          />
+          <input
+            placeholder="Email Address"
+            value={newAdmin.email}
+            onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })}
+            className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800"
+          >
+            <UserPlus className="h-3.5 w-3.5" /> Add Co-Admin
+          </button>
+        </form>
+        {adminErr && <p className="mt-2 text-xs font-semibold text-rose-700">{adminErr}</p>}
       </div>
 
       {/* Audit Log */}

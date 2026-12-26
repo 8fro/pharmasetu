@@ -785,6 +785,16 @@ export const INITIAL_PLATFORM_STATE: PlatformState = {
   brandName: 'PharmaSetu',
   storageLimitMB: 500, // Easily expandable in cloud production (S3 / Vercel Blob / Supabase Storage)
   storesCapacity: 100, // Initial 100-store capacity tier (expandable!)
+  admins: [
+    {
+      id: 'admin-primary',
+      name: 'Platform Owner (Primary Admin)',
+      email: 'admin@pharmasetu.in',
+      phone: '9876500001',
+      role: 'owner_admin',
+      addedAt: dAgo(60),
+    },
+  ],
   stores: initialStores,
   auditLogs: [
     {
