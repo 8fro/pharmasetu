@@ -1,4 +1,4 @@
-# PharmaSetu — UP FSDA Digital Pharmacy Compliance Platform
+# PharmaSetu — UP FSDA Digital Pharmacy Compliance Platform https://8fro.github.io/pharmasetu/
 
 Production-ready multi-store pharmacy compliance & visual medicine catalog platform built for **UP FSDA Circular `FSDA/OC/2026-27/3208`**.
 
