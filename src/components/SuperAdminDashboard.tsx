@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AdminAccount, PharmacyStore, PlanTier, PlatformState, StoreStatus, UpdateMode } from '../types';
 import { formatDateShort } from '../data/translations';
+import { INITIAL_PLATFORM_STATE } from '../data/seedData';
 import { normalizeEmail, normalizePhone10 } from '../config';
 
 interface SuperAdminDashboardProps {
@@ -43,6 +44,20 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [planFilter, setPlanFilter] = useState<'all' | PlanTier>('all');
   const [newAdmin, setNewAdmin] = useState({ name: '', email: '', phone: '' });
   const [adminErr, setAdminErr] = useState<string | null>(null);
+
+  const safeAdmins =
+    Array.isArray(platform.admins) && platform.admins.length > 0
+      ? platform.admins
+      : Array.isArray(INITIAL_PLATFORM_STATE?.admins) && INITIAL_PLATFORM_STATE.admins.length > 0
+      ? INITIAL_PLATFORM_STATE.admins
+      : [{
+          id: 'admin-primary',
+          name: 'Platform Owner (Primary Admin)',
+          email: 'admin@pharmasetu.in',
+          phone: '9876500001',
+          role: 'owner_admin' as const,
+          addedAt: new Date().toISOString(),
+        }];
 
   const estBytes = useMemo(() => {
     try {
@@ -335,7 +350,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           <div>
             <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
               <ShieldCheck className="h-5 w-5 text-teal-700" />
-              Authorized Super Admin Accounts ({platform.admins.length})
+              Authorized Super Admin Accounts ({safeAdmins.length})
             </h3>
             <p className="text-xs text-slate-500">
               ONLY the phone numbers and email addresses listed here can log into the Super Admin Console.
@@ -344,7 +359,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         </div>
 
         <div className="mb-4 grid gap-2.5 sm:grid-cols-2">
-          {platform.admins.map((a) => (
+          {safeAdmins.map((a) => (
             <div
               key={a.id}
               className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs"
@@ -384,7 +399,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               setAdminErr('Enter Name, valid 10-digit Phone, and valid Email.');
               return;
             }
-            if (platform.admins.some((a) => normalizePhone10(a.phone) === cleanPhone || normalizeEmail(a.email) === cleanEmail)) {
+            if (safeAdmins.some((a) => normalizePhone10(a.phone) === cleanPhone || normalizeEmail(a.email) === cleanEmail)) {
               setAdminErr('This phone or email is already an authorized admin.');
               return;
             }

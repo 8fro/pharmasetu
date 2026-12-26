@@ -14,6 +14,7 @@ import {
 import { AdminAccount, AuthSession, PharmacyStore, PlanTier, StoreType } from '../types';
 import { normalizeEmail, normalizePhone10 } from '../config';
 import { createPharmacistAvatar } from '../utils/medicineVisuals';
+import { INITIAL_PLATFORM_STATE } from '../data/seedData';
 
 interface OtpAuthModalProps {
   stores: PharmacyStore[];
@@ -73,14 +74,27 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
   };
 
   // Strict 1-to-1 lookup helpers (NO fallback to stores[0] EVER!)
+  const fallbackAdmins: AdminAccount[] = Array.isArray(INITIAL_PLATFORM_STATE?.admins) && INITIAL_PLATFORM_STATE.admins.length > 0
+    ? INITIAL_PLATFORM_STATE.admins
+    : [{
+        id: 'admin-primary',
+        name: 'Platform Owner (Primary Admin)',
+        email: 'admin@pharmasetu.in',
+        phone: '9876500001',
+        role: 'owner_admin',
+        addedAt: new Date().toISOString(),
+      }];
+  const safeAdmins: AdminAccount[] =
+    Array.isArray(admins) && admins.length > 0 ? admins : fallbackAdmins;
+
   const findAuthorizedAdmin = (raw: string, ch: 'mobile' | 'email'): AdminAccount | undefined => {
     if (ch === 'email') {
       const e = normalizeEmail(raw);
-      return admins.find((a) => normalizeEmail(a.email) === e);
+      return safeAdmins.find((a) => normalizeEmail(a.email) === e);
     }
     const p = normalizePhone10(raw);
     if (p.length !== 10) return undefined;
-    return admins.find((a) => normalizePhone10(a.phone) === p);
+    return safeAdmins.find((a) => normalizePhone10(a.phone) === p);
   };
 
   const findStoreByContact = (raw: string, ch: 'mobile' | 'email'): PharmacyStore | undefined => {
@@ -426,7 +440,7 @@ export const OtpAuthModal: React.FC<OtpAuthModalProps> = ({
                   <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                     <span>
-                      Restricted area: Only whitelisted admin contacts ({admins.length}) can sign in. Demo default: <span className="font-mono font-bold">9876500001</span> / <span className="font-mono font-bold">admin@pharmasetu.in</span>
+                      Restricted area: Only whitelisted admin contacts ({safeAdmins.length}) can sign in. Demo default: <span className="font-mono font-bold">9876500001</span> / <span className="font-mono font-bold">admin@pharmasetu.in</span>
                     </span>
                   </div>
                 )}

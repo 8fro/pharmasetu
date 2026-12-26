@@ -576,7 +576,7 @@ export function App() {
       {authModal && (
         <OtpAuthModal
           stores={platform.stores}
-          admins={platform.admins}
+          admins={Array.isArray(platform.admins) && platform.admins.length > 0 ? platform.admins : INITIAL_PLATFORM_STATE.admins}
           initialTab={authModal}
           onClose={() => setAuthModal(null)}
           onAuthenticated={handleAuthenticated}
